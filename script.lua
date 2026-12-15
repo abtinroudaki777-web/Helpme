@@ -138,6 +138,45 @@ local characterAddedConn = plr.CharacterAdded:Connect(function(character)
 end)
 table.insert(scriptConnections, characterAddedConn)
 
+
+-- Read-only scanner for the client-visible structure of target enemies and game events.
+-- It does not invoke remotes, change properties, or modify enemy instances.
+local function dumpKolonaAndEvents()
+    local function dumpTree(root, label, maxItems)
+        if not root then
+            print("[NullGui Scanner] " .. label .. ": NOT FOUND")
+            return
+        end
+        print("[NullGui Scanner] ===== " .. label .. " | " .. root:GetFullName() .. " =====")
+        local count = 0
+        for _, obj in ipairs(root:GetDescendants()) do
+            count += 1
+            if count > maxItems then
+                print("[NullGui Scanner] ... truncated after " .. tostring(maxItems) .. " descendants")
+                break
+            end
+            local extra = ""
+            if obj:IsA("RemoteEvent") or obj:IsA("RemoteFunction") or obj:IsA("BindableEvent") or obj:IsA("BindableFunction") then
+                extra = " [REMOTE/BINDABLE]"
+            elseif obj:IsA("Script") or obj:IsA("LocalScript") or obj:IsA("ModuleScript") then
+                extra = " [SCRIPT; Disabled=" .. tostring(obj:IsA("BaseScript") and obj.Disabled or "n/a") .. "]"
+            end
+            print(string.format("[NullGui Scanner] %s | %s%s", obj:GetFullName(), obj.ClassName, extra))
+        end
+        print("[NullGui Scanner] ===== END " .. label .. " =====")
+    end
+
+    local enemyFolder = workspace:FindFirstChild("Enemies")
+    local kolona = enemyFolder and enemyFolder:FindFirstChild("Kolona")
+    if not kolona then
+        local camera = workspace.CurrentCamera
+        kolona = camera and camera:FindFirstChild("Kolona")
+    end
+    dumpTree(kolona, "KOLONA MODEL", 250)
+    dumpTree(ReplicatedStorage:FindFirstChild("Events"), "REPLICATEDSTORAGE EVENTS", 250)
+    Library:Notify("Scanner finished. Copy [NullGui Scanner] lines from F9.", 5)
+end
+
 local function getToggle(name)
     return (Toggles and Toggles[name]) or (Options and Options[name])
 end
@@ -319,7 +358,7 @@ Loading:SetDescription("Checking environment...")
 Loading:SetCurrentStep(1)
 Loading:ShowSidebarPage(true)
 Loading.Sidebar:AddLabel("User: " .. plr.Name)
-Loading.Sidebar:AddLabel("Version: Enemies + Debug v7 Probe")
+Loading.Sidebar:AddLabel("Version: Enemies + Debug v8 Scanner")
 Loading:SetCurrentStep(2)
 Loading:SetCurrentStep(3)
 Loading:SetDescription("Script loaded successfully!")
@@ -450,6 +489,7 @@ DBG:AddLabel("Press K to show or hide the GUI.")
 -- Obsidian handles the K toggle through the Window ToggleKeybind setting above.
 
 DBG:AddButton({Text = "Log Select Attributes", Func = function() logSelectAttributes(); Library:Notify("Logged attributes.", 3) end})
+DBG:AddButton({Text = "Scan Kolona + Events (READ ONLY)", Func = function() dumpKolonaAndEvents() end})
 DBG:AddButton({Text = "Unload GUI", Func = function()
     if _G.NullGui_Cleanup and type(_G.NullGui_Cleanup) == "function" then pcall(_G.NullGui_Cleanup) end
     if protectionFolder and protectionFolder.Parent then pcall(function() protectionFolder:Destroy() end) end
