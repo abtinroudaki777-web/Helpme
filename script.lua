@@ -192,6 +192,74 @@ local function dumpKolonaAndEvents()
     local eventRoot = ReplicatedStorage:FindFirstChild("Events")
     dumpTree(eventRoot, "REPLICATEDSTORAGE EVENTS", 250)
 
+    -- Inspect Kolona's replicated template and active copy without changing them.
+    local enemyRoot = ReplicatedStorage:FindFirstChild("EnemyFolder")
+    local templateRoot = enemyRoot and enemyRoot:FindFirstChild("Enemies")
+    local kolonaRoot = templateRoot and templateRoot:FindFirstChild("Kolona")
+    local activeRoot = enemyRoot and enemyRoot:FindFirstChild("ActiveEnemies")
+    local activeKolona = activeRoot and activeRoot:FindFirstChild("Kolona")
+    local function printInterestingDetails(root, label)
+        if not root then
+            print("[NullGui Scanner] " .. label .. ": NOT FOUND")
+            return
+        end
+        print("[NullGui Scanner] ===== DETAILS " .. label .. " | " .. root:GetFullName() .. " =====")
+        local count = 0
+        for _, obj in ipairs(root:GetDescendants()) do
+            count += 1
+            local lower = obj.Name:lower()
+            local interesting = lower:find("damage", 1, true) or lower:find("hit", 1, true)
+                or lower:find("attack", 1, true) or lower:find("ability", 1, true)
+                or lower:find("health", 1, true) or lower:find("status", 1, true)
+            if interesting or obj:IsA("BindableEvent") or obj:IsA("BindableFunction") then
+                print("[NullGui Scanner] OBJECT " .. obj:GetFullName() .. " | " .. obj.ClassName)
+            end
+            if obj:IsA("ValueBase") then
+                local ok, value = pcall(function() return obj.Value end)
+                if ok then print("[NullGui Scanner] VALUE " .. obj:GetFullName() .. " = " .. tostring(value)) end
+            end
+            local ok, attrs = pcall(function() return obj:GetAttributes() end)
+            if ok then
+                for attrName, attrValue in pairs(attrs) do
+                    print("[NullGui Scanner] ATTRIBUTE " .. obj:GetFullName() .. " | " .. tostring(attrName) .. " = " .. tostring(attrValue))
+                end
+            end
+            if count >= 500 then
+                print("[NullGui Scanner] DETAILS truncated after 500 descendants")
+                break
+            end
+        end
+        print("[NullGui Scanner] ===== END DETAILS " .. label .. " =====")
+    end
+    printInterestingDetails(kolonaRoot, "KOLONA TEMPLATE")
+    printInterestingDetails(activeKolona, "ACTIVE KOLONA")
+
+    -- Listen to local BindableEvents under the Kolona template. These listeners
+    -- only observe event arguments; they do not fire, block, or alter anything.
+    if kolonaRoot and not _G.NullGui_KolonaBindableListeners then
+        _G.NullGui_KolonaBindableListeners = true
+        local monitored = 0
+        for _, obj in ipairs(kolonaRoot:GetDescendants()) do
+            if obj:IsA("BindableEvent") then
+                monitored += 1
+                local eventObject = obj
+                local conn = eventObject.Event:Connect(function(...)
+                    if not scriptRunning then return end
+                    local args = table.pack(...)
+                    local out = {}
+                    for i = 1, math.min(args.n, 8) do
+                        local value = args[i]
+                        local rendered = typeof(value) == "Instance" and value:GetFullName() or tostring(value)
+                        out[#out + 1] = tostring(i) .. "=" .. rendered
+                    end
+                    print("[NullGui Scanner] BINDABLE FIRED " .. eventObject:GetFullName() .. " | " .. table.concat(out, " ; "))
+                end)
+                table.insert(scriptConnections, conn)
+            end
+        end
+        print("[NullGui Scanner] Monitoring " .. tostring(monitored) .. " Kolona BindableEvent(s)")
+    end
+
     if eventRoot and not _G.NullGui_DamageEventListeners then
         _G.NullGui_DamageEventListeners = true
         for _, name in ipairs({"Died", "DiedServer", "FragileDamage", "ApplyStatus", "DeathEffect"}) do
@@ -209,7 +277,7 @@ local function dumpKolonaAndEvents()
             end
         end
     end
-    Library:Notify("Recursive scan finished. Enable Visible Enemy Probe and copy its logs from F9.", 6)
+    Library:Notify("Kolona detail scan complete. Watch F9 for BINDABLE FIRED messages.", 6)
 end
 
 local function getToggle(name)
@@ -524,7 +592,7 @@ DBG:AddLabel("Press K to show or hide the GUI.")
 -- Obsidian handles the K toggle through the Window ToggleKeybind setting above.
 
 DBG:AddButton({Text = "Log Select Attributes", Func = function() logSelectAttributes(); Library:Notify("Logged attributes.", 3) end})
-DBG:AddButton({Text = "Recursive Kolona + Damage Event Scan", Func = function() dumpKolonaAndEvents() end})
+DBG:AddButton({Text = "Kolona Details + AbilityStart Monitor", Func = function() dumpKolonaAndEvents() end})
 DBG:AddButton({Text = "Unload GUI", Func = function()
     if _G.NullGui_Cleanup and type(_G.NullGui_Cleanup) == "function" then pcall(_G.NullGui_Cleanup) end
     if protectionFolder and protectionFolder.Parent then pcall(function() protectionFolder:Destroy() end) end
