@@ -47,11 +47,26 @@ task.spawn(function()
             setreadonly(mt, false)
             local ok = pcall(function()
                 mt.__namecall = wrapFn(function(self, ...)
-                    if self == diedEvent and getnamecallmethod() == "FireServer" then
-                        local cause = select(1, ...)
-                        if visibleEnemyProbe then
-                            print("[Visible Enemy Probe] Events.Died FireServer | cause =", tostring(cause))
+                    local method = getnamecallmethod()
+                    local eventName = ""
+                    pcall(function() eventName = self:GetFullName() end)
+                    local watched = eventName:match("Events%.(DiedServer?)$")
+                        or eventName:match("Events%.FragileDamage$")
+                        or eventName:match("Events%.ApplyStatus$")
+                        or eventName:match("Events%.DeathEffect$")
+                    if visibleEnemyProbe and watched and (method == "FireServer" or method == "InvokeServer") then
+                        local args = table.pack(...)
+                        local parts = {}
+                        for i = 1, math.min(args.n, 5) do
+                            local value = args[i]
+                            local rendered = typeof(value) == "Instance" and value:GetFullName() or tostring(value)
+                            parts[#parts + 1] = tostring(i) .. "=" .. rendered
                         end
+                        print("[Visible Enemy Probe] OUTBOUND " .. eventName .. " | " .. method .. " | " .. table.concat(parts, " ; "))
+                    end
+                    if self == diedEvent and method == "FireServer" then
+                        local cause = select(1, ...)
+                        if visibleEnemyProbe then print("[Visible Enemy Probe] Events.Died FireServer | cause =", tostring(cause)) end
                         if guardianImmunity and cause == "Guardian" then return end
                         if voidboundGuardianImmunity and cause == "ShadowGuardian" then return end
                     end
@@ -139,42 +154,62 @@ end)
 table.insert(scriptConnections, characterAddedConn)
 
 
--- Read-only scanner for the client-visible structure of target enemies and game events.
--- It does not invoke remotes, change properties, or modify enemy instances.
+-- Read-only scanner for target enemy instances and candidate damage events.
 local function dumpKolonaAndEvents()
     local function dumpTree(root, label, maxItems)
-        if not root then
-            print("[NullGui Scanner] " .. label .. ": NOT FOUND")
-            return
-        end
+        if not root then print("[NullGui Scanner] " .. label .. ": NOT FOUND"); return end
         print("[NullGui Scanner] ===== " .. label .. " | " .. root:GetFullName() .. " =====")
         local count = 0
         for _, obj in ipairs(root:GetDescendants()) do
             count += 1
-            if count > maxItems then
-                print("[NullGui Scanner] ... truncated after " .. tostring(maxItems) .. " descendants")
-                break
-            end
+            if count > maxItems then print("[NullGui Scanner] ... truncated after " .. tostring(maxItems)); break end
             local extra = ""
-            if obj:IsA("RemoteEvent") or obj:IsA("RemoteFunction") or obj:IsA("BindableEvent") or obj:IsA("BindableFunction") then
-                extra = " [REMOTE/BINDABLE]"
-            elseif obj:IsA("Script") or obj:IsA("LocalScript") or obj:IsA("ModuleScript") then
-                extra = " [SCRIPT; Disabled=" .. tostring(obj:IsA("BaseScript") and obj.Disabled or "n/a") .. "]"
-            end
+            if obj:IsA("RemoteEvent") or obj:IsA("RemoteFunction") or obj:IsA("BindableEvent") or obj:IsA("BindableFunction") then extra = " [REMOTE/BINDABLE]"
+            elseif obj:IsA("Script") or obj:IsA("LocalScript") or obj:IsA("ModuleScript") then extra = " [SCRIPT]" end
             print(string.format("[NullGui Scanner] %s | %s%s", obj:GetFullName(), obj.ClassName, extra))
         end
         print("[NullGui Scanner] ===== END " .. label .. " =====")
     end
 
-    local enemyFolder = workspace:FindFirstChild("Enemies")
-    local kolona = enemyFolder and enemyFolder:FindFirstChild("Kolona")
-    if not kolona then
-        local camera = workspace.CurrentCamera
-        kolona = camera and camera:FindFirstChild("Kolona")
+    local found = {}
+    local roots = {workspace, workspace.CurrentCamera, ReplicatedStorage:FindFirstChild("EnemyFolder")}
+    for _, root in ipairs(roots) do
+        if root then
+            for _, obj in ipairs(root:GetDescendants()) do
+                if obj.Name:lower():find("kolona", 1, true) then
+                    found[obj] = true
+                end
+            end
+        end
     end
-    dumpTree(kolona, "KOLONA MODEL", 250)
-    dumpTree(ReplicatedStorage:FindFirstChild("Events"), "REPLICATEDSTORAGE EVENTS", 250)
-    Library:Notify("Scanner finished. Copy [NullGui Scanner] lines from F9.", 5)
+    local count = 0
+    for obj in pairs(found) do
+        count += 1
+        dumpTree(obj, "KOLONA MATCH " .. count, 180)
+    end
+    if count == 0 then print("[NullGui Scanner] No instance name containing 'kolona' found in Workspace, CurrentCamera, or ReplicatedStorage.EnemyFolder") end
+
+    local eventRoot = ReplicatedStorage:FindFirstChild("Events")
+    dumpTree(eventRoot, "REPLICATEDSTORAGE EVENTS", 250)
+
+    if eventRoot and not _G.NullGui_DamageEventListeners then
+        _G.NullGui_DamageEventListeners = true
+        for _, name in ipairs({"Died", "DiedServer", "FragileDamage", "ApplyStatus", "DeathEffect"}) do
+            local remote = eventRoot:FindFirstChild(name)
+            if remote and remote:IsA("RemoteEvent") then
+                local conn = remote.OnClientEvent:Connect(function(...)
+                    if visibleEnemyProbe then
+                        local args = table.pack(...)
+                        local out = {}
+                        for i = 1, math.min(args.n, 5) do out[#out + 1] = tostring(i) .. "=" .. tostring(args[i]) end
+                        print("[Visible Enemy Probe] INBOUND " .. remote:GetFullName() .. " | " .. table.concat(out, " ; "))
+                    end
+                end)
+                table.insert(scriptConnections, conn)
+            end
+        end
+    end
+    Library:Notify("Recursive scan finished. Enable Visible Enemy Probe and copy its logs from F9.", 6)
 end
 
 local function getToggle(name)
@@ -358,7 +393,7 @@ Loading:SetDescription("Checking environment...")
 Loading:SetCurrentStep(1)
 Loading:ShowSidebarPage(true)
 Loading.Sidebar:AddLabel("User: " .. plr.Name)
-Loading.Sidebar:AddLabel("Version: Enemies + Debug v8 Scanner")
+Loading.Sidebar:AddLabel("Version: Enemies + Debug v9 Diagnostic")
 Loading:SetCurrentStep(2)
 Loading:SetCurrentStep(3)
 Loading:SetDescription("Script loaded successfully!")
@@ -489,7 +524,7 @@ DBG:AddLabel("Press K to show or hide the GUI.")
 -- Obsidian handles the K toggle through the Window ToggleKeybind setting above.
 
 DBG:AddButton({Text = "Log Select Attributes", Func = function() logSelectAttributes(); Library:Notify("Logged attributes.", 3) end})
-DBG:AddButton({Text = "Scan Kolona + Events (READ ONLY)", Func = function() dumpKolonaAndEvents() end})
+DBG:AddButton({Text = "Recursive Kolona + Damage Event Scan", Func = function() dumpKolonaAndEvents() end})
 DBG:AddButton({Text = "Unload GUI", Func = function()
     if _G.NullGui_Cleanup and type(_G.NullGui_Cleanup) == "function" then pcall(_G.NullGui_Cleanup) end
     if protectionFolder and protectionFolder.Parent then pcall(function() protectionFolder:Destroy() end) end
