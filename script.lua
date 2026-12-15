@@ -234,30 +234,57 @@ local function dumpKolonaAndEvents()
     printInterestingDetails(kolonaRoot, "KOLONA TEMPLATE")
     printInterestingDetails(activeKolona, "ACTIVE KOLONA")
 
-    -- Listen to local BindableEvents under the Kolona template. These listeners
-    -- only observe event arguments; they do not fire, block, or alter anything.
-    if kolonaRoot and not _G.NullGui_KolonaBindableListeners then
-        _G.NullGui_KolonaBindableListeners = true
-        local monitored = 0
-        for _, obj in ipairs(kolonaRoot:GetDescendants()) do
-            if obj:IsA("BindableEvent") then
-                monitored += 1
-                local eventObject = obj
-                local conn = eventObject.Event:Connect(function(...)
-                    if not scriptRunning then return end
-                    local args = table.pack(...)
-                    local out = {}
-                    for i = 1, math.min(args.n, 8) do
-                        local value = args[i]
-                        local rendered = typeof(value) == "Instance" and value:GetFullName() or tostring(value)
-                        out[#out + 1] = tostring(i) .. "=" .. rendered
-                    end
-                    print("[NullGui Scanner] BINDABLE FIRED " .. eventObject:GetFullName() .. " | " .. table.concat(out, " ; "))
-                end)
-                table.insert(scriptConnections, conn)
-            end
+    -- Monitor BindableEvents on BOTH the replicated template and the live
+    -- Workspace enemy. v10 only attached listeners to the replicated template.
+    -- This version also watches for BindableEvents added after the scan.
+    if not _G.NullGui_KolonaBindableListenersV11 then
+        _G.NullGui_KolonaBindableListenersV11 = true
+        local monitored, seenRoots, seenEvents = 0, {}, {}
+        local function attachEvent(eventObject)
+            if not eventObject or not eventObject:IsA("BindableEvent") or seenEvents[eventObject] then return end
+            seenEvents[eventObject] = true
+            monitored += 1
+            local conn = eventObject.Event:Connect(function(...)
+                if not scriptRunning then return end
+                local args = table.pack(...)
+                local out = {}
+                for i = 1, math.min(args.n, 8) do
+                    local value = args[i]
+                    local rendered = typeof(value) == "Instance" and value:GetFullName() or tostring(value)
+                    out[#out + 1] = tostring(i) .. "=" .. rendered
+                end
+                print("[NullGui Scanner] BINDABLE FIRED " .. eventObject:GetFullName() .. " | " .. table.concat(out, " ; "))
+            end)
+            table.insert(scriptConnections, conn)
+            print("[NullGui Scanner] LISTENING " .. eventObject:GetFullName())
         end
-        print("[NullGui Scanner] Monitoring " .. tostring(monitored) .. " Kolona BindableEvent(s)")
+        local function attachRoot(root)
+            if not root or seenRoots[root] then return end
+            seenRoots[root] = true
+            if root:IsA("BindableEvent") then attachEvent(root) end
+            for _, obj in ipairs(root:GetDescendants()) do attachEvent(obj) end
+            local conn = root.DescendantAdded:Connect(function(obj)
+                if obj:IsA("BindableEvent") then
+                    task.defer(function() if scriptRunning then attachEvent(obj) end end)
+                end
+            end)
+            table.insert(scriptConnections, conn)
+            print("[NullGui Scanner] WATCHING ROOT " .. root:GetFullName())
+        end
+
+        local workspaceEnemies = workspace:FindFirstChild("Enemies")
+        local liveKolona = workspaceEnemies and workspaceEnemies:FindFirstChild("Kolona")
+        local rootsToWatch = {kolonaRoot, liveKolona}
+        for _, root in ipairs(rootsToWatch) do attachRoot(root) end
+        if workspaceEnemies then
+            local conn = workspaceEnemies.ChildAdded:Connect(function(child)
+                if child.Name:lower() == "kolona" then
+                    task.defer(function() if scriptRunning then attachRoot(child) end end)
+                end
+            end)
+            table.insert(scriptConnections, conn)
+        end
+        print("[NullGui Scanner] Monitoring " .. tostring(monitored) .. " Kolona BindableEvent(s) across template + live Workspace instance(s)")
     end
 
     if eventRoot and not _G.NullGui_DamageEventListeners then
@@ -592,7 +619,7 @@ DBG:AddLabel("Press K to show or hide the GUI.")
 -- Obsidian handles the K toggle through the Window ToggleKeybind setting above.
 
 DBG:AddButton({Text = "Log Select Attributes", Func = function() logSelectAttributes(); Library:Notify("Logged attributes.", 3) end})
-DBG:AddButton({Text = "Kolona Details + AbilityStart Monitor", Func = function() dumpKolonaAndEvents() end})
+DBG:AddButton({Text = "Kolona Details + Live Ability Monitor", Func = function() dumpKolonaAndEvents() end})
 DBG:AddButton({Text = "Unload GUI", Func = function()
     if _G.NullGui_Cleanup and type(_G.NullGui_Cleanup) == "function" then pcall(_G.NullGui_Cleanup) end
     if protectionFolder and protectionFolder.Parent then pcall(function() protectionFolder:Destroy() end) end
