@@ -34,6 +34,12 @@ local gameName = "Roblox Experience"
 local guardianImmunity = false
 local voidboundGuardianImmunity = false
 local visibleEnemyProbe = false
+local kolonaTimelineStart = nil
+local function logKolonaTimeline(kind, details)
+    if not visibleEnemyProbe then return end
+    local elapsed = kolonaTimelineStart and (os.clock() - kolonaTimelineStart) or 0
+    print(string.format("[Kolona Timeline +%.3fs] %s | %s", elapsed, kind, tostring(details or "")))
+end
 task.spawn(function()
     if not game:IsLoaded() then game.Loaded:Wait() end
     local eventsFolder = ReplicatedStorage:WaitForChild("Events", 5)
@@ -138,8 +144,10 @@ local function attachVisibleEnemyProbe(character)
                     end
                 end
             end
-            print(string.format("[Visible Enemy Probe] Local health loss: %.2f (%.2f -> %.2f); target enemies present: %s",
-                loss, previousHealth, newHealth, #nearby > 0 and table.concat(nearby, ", ") or "none detected"))
+            local detail = string.format("Local health loss %.2f (%.2f -> %.2f); target enemies present: %s",
+                loss, previousHealth, newHealth, #nearby > 0 and table.concat(nearby, ", ") or "none detected")
+            print("[Visible Enemy Probe] " .. detail)
+            logKolonaTimeline("HEALTH LOSS", detail)
         end
         previousHealth = newHealth
     end)
@@ -237,8 +245,8 @@ local function dumpKolonaAndEvents()
     -- Monitor BindableEvents on BOTH the replicated template and the live
     -- Workspace enemy. v10 only attached listeners to the replicated template.
     -- This version also watches for BindableEvents added after the scan.
-    if not _G.NullGui_KolonaBindableListenersV11 then
-        _G.NullGui_KolonaBindableListenersV11 = true
+    if not _G.NullGui_KolonaBindableListenersV12 then
+        _G.NullGui_KolonaBindableListenersV12 = true
         local monitored, seenRoots, seenEvents = 0, {}, {}
         local function attachEvent(eventObject)
             if not eventObject or not eventObject:IsA("BindableEvent") or seenEvents[eventObject] then return end
@@ -253,7 +261,9 @@ local function dumpKolonaAndEvents()
                     local rendered = typeof(value) == "Instance" and value:GetFullName() or tostring(value)
                     out[#out + 1] = tostring(i) .. "=" .. rendered
                 end
-                print("[NullGui Scanner] BINDABLE FIRED " .. eventObject:GetFullName() .. " | " .. table.concat(out, " ; "))
+                local detail = eventObject:GetFullName() .. " | " .. table.concat(out, " ; ")
+                print("[NullGui Scanner] BINDABLE FIRED " .. detail)
+                logKolonaTimeline("ABILITY EVENT", detail)
             end)
             table.insert(scriptConnections, conn)
             print("[NullGui Scanner] LISTENING " .. eventObject:GetFullName())
@@ -285,6 +295,7 @@ local function dumpKolonaAndEvents()
             table.insert(scriptConnections, conn)
         end
         print("[NullGui Scanner] Monitoring " .. tostring(monitored) .. " Kolona BindableEvent(s) across template + live Workspace instance(s)")
+        print("[NullGui Scanner] Enable Visible Enemy Damage Probe to correlate ability events with health changes.")
     end
 
     if eventRoot and not _G.NullGui_DamageEventListeners then
@@ -551,8 +562,14 @@ EG:AddToggle("DeleteAllEnemies", {Text = "Delete All Enemies", Default = false, 
 end})
 EG:AddToggle("VisibleEnemyProbe", {Text = "Visible Enemy Damage Probe (TEST)", Default = false, Callback = function(V)
     visibleEnemyProbe = V
-    if V and plr.Character then task.spawn(attachVisibleEnemyProbe, plr.Character) end
-    Library:Notify(V and "Probe ON: enemies are not modified; watch F9 output." or "Probe OFF", 4)
+    if V then
+        kolonaTimelineStart = os.clock()
+        print("[Kolona Timeline] Started. Ability events and local health loss will share elapsed timestamps.")
+        if plr.Character then task.spawn(attachVisibleEnemyProbe, plr.Character) end
+    else
+        logKolonaTimeline("PROBE STOPPED", "")
+    end
+    Library:Notify(V and "Probe ON: timeline enabled; enemies are not modified." or "Probe OFF", 4)
 end})
 EG:AddDivider("Actions")
 EG:AddButton({Text = "Purge All Enemies", Func = function() local n = purgeExistingEnemies(); Library:Notify("Purged " .. n, 3) end})
